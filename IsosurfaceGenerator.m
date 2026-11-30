@@ -381,14 +381,24 @@ classdef (Sealed) IsosurfaceGenerator < handle
 
         function [verts, faces] = generateMesh(obj, tp, im)
             % Extract vertices and faces for the current time point.
-            
+                        
             isoThres = obj.thresholds(tp);
             % MarchingCubeFcn = @extractIsosurface;  % this one produces chewing gum artifacts
-            MarchingCubeFcn = @isosurface;
+            % MarchingCubeFcn = @isosurface;
+            MarchingCubeFcn = @isosurfaceBlocked; % faster and memory efficient without issues oe extractIsosurface fcn
+            % TO OPTIMIZE - redo the class to allow paralled run         
 
+            before = memory;                    
+            tic
             [faces, verts] = MarchingCubeFcn(im, isoThres);
-        end
 
+            after = memory;
+            disp(['Mesh generation took: ' num2str(toc) ' s using ' func2str(MarchingCubeFcn)])
+
+            deltaMB = (after.MemUsedMATLAB - before.MemUsedMATLAB) / 1e6;
+            fprintf('Net process memory change: %.2f MB\n', deltaMB);
+
+        end
 
 
         function verts = rescaleMeshVertices(obj, verts, newXstep, newYstep, newZstep)
