@@ -21,9 +21,13 @@
                 isovalue (1,1) double
                 blockSize (1,3) double {mustBeInteger, mustBeGreaterThanOrEqual(blockSize, 4)} = [32 32 16]                
             end
+           
 
-            % whos vol isovalue
-            % isovalue = uint16(isovalue);
+            dataClass = @single; % MUST BE SINGLE - double produces faces with edges longer than sqrt(3)
+     
+            faceClass = @uint32;
+   
+            isovalue    = dataClass(isovalue);
         
             sz = size(vol);
             % step - one pixe/voxel overlap
@@ -36,8 +40,7 @@
             Vcells = cell(nY * nX * nZ, 1);
         
             idx = 0;
-            % Needs to be tested in input volume had diiferent format (double vs uint)
-            vertOffset = uint32(0);
+            faceIndicesOffset = faceClass(0);
         
             % Loop over z firts
             for z1 = 1 : step(3) : (sz(3) - 1)
@@ -53,53 +56,67 @@
         
                         block = vol(y1:y2, x1:x2, z1:z2);
         
-                        % Skip blocks witho no pixels above isovalue (background)
-                        % if double(min(block(:))) > isovalue || double(max(block(:))) < isovalue
-                        %     continue;
-                        % end
-
-                        if min(block(:)) > isovalue || max(block(:)) < isovalue
+                        % We are interesten only in block containing edges - Skip blocks with no pixels above isovalue
+                        % (background) or block with all pixels above
+                        [blockMin, blockMax] = bounds(block, 'all');
+                        if blockMin == blockMax || ~(dataClass(blockMin) <= isovalue && dataClass(blockMax) >= isovalue)
                             continue;
                         end
  
-                        [f, v] = isosurface(block, isovalue);
-                        % [f, v] = extractIsosurface(block, isovalue);
+                        [f, v] = isosurface(dataClass(block), isovalue);
+ 
                         % skip if no mesh crated
                         if isempty(f)
                             continue;
                         end
         
-                        % Shift local (X=col, Y=row, Z=slice) to global volume coordinates
-                        % v(:, 1) = v(:, 1) + single(x1 - 1);
-                        % v(:, 2) = v(:, 2) + single(y1 - 1);
-                        % v(:, 3) = v(:, 3) + single(z1 - 1);
-
+                        % Shift local mesh to global volume coordinates
                         v(:, 1) = v(:, 1) + x1 - 1;
                         v(:, 2) = v(:, 2) + y1 - 1;
                         v(:, 3) = v(:, 3) + z1 - 1;
         
                         idx = idx + 1;
-                        Fcells{idx} = uint32(f) + vertOffset;
+                        Fcells{idx} = faceClass(f) + faceIndicesOffset;
                         Vcells{idx} = v;
-                        vertOffset = vertOffset + uint32(size(v, 1));
+                        faceIndicesOffset = faceIndicesOffset + faceClass(size(v, 1));
                     end
                 end
             end
-            
-        
+
+
+            % whos f v vertOffset
+                    
             % returnb if nom mesh created
             if idx == 0
                 F = zeros(0, 3, 'uint32');
                 V = zeros(0, 3, 'single');
                 return;
             end
-        
+
             F = vertcat(Fcells{1:idx});
             V = vertcat(Vcells{1:idx});
-        
+
             % Combine meshes of indovidual 3D blocks toghether
-            [V, ~, ic] = unique(V, 'rows', 'stable');
-            F = reshape(uint32(ic(F)), size(F));
+            [V, ~, ic] = unique(V, 'rows');
+            ic = uint32(ic);
+            F  = reshape(ic(F), size(F));
+
+
+            % % returnb if nom mesh created
+            % if idx == 0
+            %     F = zeros(0, 3, 'double');
+            %     V = zeros(0, 3, 'double');
+            %     return;
+            % end
+            % 
+            % F = vertcat(Fcells{1:idx});
+            % V = vertcat(Vcells{1:idx});
+            % 
+            % % Combine meshes of indovidual 3D blocks toghether
+            % [V, ~, ic] = unique(V, 'rows');
+            % % ic = uint32(ic);
+            % F  = reshape(ic(F), size(F));
+
 
            
         end
