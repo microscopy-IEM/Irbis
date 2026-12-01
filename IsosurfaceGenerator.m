@@ -42,6 +42,9 @@ classdef (Sealed) IsosurfaceGenerator < handle
 
         padSize = 1 % number of pixels to pad on each side
 
+        newVersion = 1;
+        
+
         XYstep 
         Zstep 
     end
@@ -195,27 +198,54 @@ classdef (Sealed) IsosurfaceGenerator < handle
 
                 wb.Message = 'Separating disconnected objects...';
                 wb.Value = 4/nSteps;
-                verts = obj.rescaleMeshVertices(verts, newXstep, newYstep, newZstep);
+              
+                
+          
 
-                fullMesh = surfaceMesh(verts, faces);
+                if obj.newVersion
 
-                % simplification and smoothing added after rescaling, because the error should be in physical units
-                if obj.simplificationOn
-                    % 260424: simplification moved before clustering, we assume it is not a problem
-                    targetNumFaces = round(size(fullMesh.Faces, 1) * obj.simplificationTargetReduction);
-                    % simplify alters the mehs in-place
-                    simplify(fullMesh, 'SimplificationMethod', obj.simplificationMethod, 'TargetNumFaces', targetNumFaces, 'MaxError', obj.simplificationMaxError, 'BoundaryWeight', obj.simplificationBoundaryWeight);
+                    if obj.simplificationOn
+                      
+                        % tic
+                        [faces, verts] = reducepatch(faces, verts, obj.simplificationTargetReduction,'fast');
+                        % toc
+
+                    end
+
+                    verts = obj.rescaleMeshVertices(verts, newXstep, newYstep, newZstep);
+                    fullMesh = surfaceMesh(verts, faces);
+          
+                    
+                else
+
+                    verts = obj.rescaleMeshVertices(verts, newXstep, newYstep, newZstep);
+                    fullMesh = surfaceMesh(verts, faces);
+                        
+                    % simplification and smoothing added after rescaling, because the error should be in physical units
+                    if obj.simplificationOn
+                        % 260424: simplification moved before clustering, we assume it is not a problem
+                        targetNumFaces = round(size(fullMesh.Faces, 1) * obj.simplificationTargetReduction);
+                        % simplify alters the mehs in-place
+                        % tic
+                        simplify(fullMesh, 'SimplificationMethod', obj.simplificationMethod, 'TargetNumFaces', targetNumFaces, 'MaxError', obj.simplificationMaxError, 'BoundaryWeight', obj.simplificationBoundaryWeight);
+                        % toc
+                    end
+
                 end
 
+                            
+            
                 if obj.smoothingOn
                     fullMesh = smoothSurfaceMesh(fullMesh, obj.smoothingIterations, 'Method', obj.smoothingMethod, 'ScaleFactor', [obj.smoothingScaleFactorPositive, obj.smoothingScaleFactorNegative]);
                 end
-
+                                          
                 verts = fullMesh.Vertices;
                 faces = fullMesh.Faces;
-
+                               
+        
                 [faceClusterIdx, nObj] = obj.clusterMeshFaces(verts, faces);    % 260423: Having 'isolateMesh' in process object does not make sense, I already expect this to be done in clusterMeshFaces
-
+               
+               
                 wb.Message = 'Processing and storing objects...';
                 wb.Value = 5/nSteps;
                 T = getBaseStruct('table', 'model', nObj);
@@ -384,21 +414,26 @@ classdef (Sealed) IsosurfaceGenerator < handle
                         
             isoThres = obj.thresholds(tp);
             % MarchingCubeFcn = @extractIsosurface;  % fast but produces edges longer than sqrt(3)
-            % MarchingCubeFcn = @isosurface; % defaul matlab function, reliable but slow
-            MarchingCubeFcn = @isosurfaceBlocked; % faster and memory efficient without issues oe extractIsosurface fcn
+            
+            if obj.newVersion
+                MarchingCubeFcn = @isosurfaceBlocked; % faster and memory efficient without issues oe extractIsosurface fcn
+            else
+                MarchingCubeFcn = @isosurface; % defaul matlab function, reliable but slow
+            end
+                        
             % TO OPTIMIZE - redo the class to allow parallel run         
 
-            before = memory;                    
-            tic
+            % before = memory;                    
+            % tic
             [faces, verts] = MarchingCubeFcn(im, isoThres);
 
             % whos faces verts
 
-            after = memory;
-            disp(['Mesh generation took: ' num2str(toc) ' s using ' func2str(MarchingCubeFcn)])
+            % after = memory;
+            % disp(['Mesh generation took: ' num2str(toc) ' s using ' func2str(MarchingCubeFcn)])
 
-            deltaMB = (after.MemUsedMATLAB - before.MemUsedMATLAB) / 1e6;
-            fprintf('Net process memory change: %.2f MB\n', deltaMB);
+            % deltaMB = (after.MemUsedMATLAB - before.MemUsedMATLAB) / 1e6;
+            % fprintf('Net process memory change: %.2f MB\n', deltaMB);
 
         end
 
