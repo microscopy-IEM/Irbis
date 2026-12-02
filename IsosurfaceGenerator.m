@@ -17,7 +17,7 @@ classdef (Sealed) IsosurfaceGenerator < handle
     properties
         channel = 1                     % image channel used for reconstruction
         thresholds = 6000                % intensity threshold(s) used for isosurface extraction
-        minVertexNum = 4                 % minimum number of vertices required to keep a reconstructed object
+        minVertexNum = 8                 % minimum number of vertices required to keep a reconstructed object
         scaleFactor = 1                  % XY resizing factor used before isosurface extraction (scaleFactor = 1 means no resizing, scaleFactor = 0.5 means halving the number of pixels in XY, etc.)
         zScaleFactor = 1                 % additional Z resizing factor used before isosurface extraction (zScaleFactor = 1 means that the Z step is rescaled to match the XY step)
         bleachCompensation = 0           % threshold correction used for bleaching compensation
@@ -31,7 +31,7 @@ classdef (Sealed) IsosurfaceGenerator < handle
 
         % smoothSurfaceMesh: https://www.mathworks.com/help/lidar/ref/smoothsurfacemesh.html
         smoothingOn = false                  % enable mesh smoothing after surface extraction
-        smoothingIterations = 1              % number of surface smoothing iterations
+        smoothingIterations = 2              % number of surface smoothing iterations
         smoothingMethod = 'Taubin'              % method used for smoothing (Taubin is a method that should not cause shrinkage)
         smoothingScaleFactorPositive = 0.5      % default value for the first Taubin filter scale factor
         smoothingScaleFactorNegative = -0.53    % default value for the second Taubin filter scale factor
@@ -99,6 +99,9 @@ classdef (Sealed) IsosurfaceGenerator < handle
 
             obj.simplificationOn = UIComponent.simplificationOn;
             obj.smoothingOn = UIComponent.smoothingOn;
+
+            % SK bug fix 20261202
+            obj.simplificationTargetReduction = UIComponent.simplificationTargetReduction;
         end
 
 
@@ -201,6 +204,7 @@ classdef (Sealed) IsosurfaceGenerator < handle
               
                 
           
+                r = obj.simplificationTargetReduction
 
                 if obj.newVersion
 

@@ -23,8 +23,7 @@
             end
            
 
-            dataClass = @single; % MUST BE SINGLE - double produces faces with edges longer than sqrt(3)
-     
+            dataClass = @single; % MUST BE SINGLE - double produces faces with edges longer than sqrt(3)     
             faceClass = @uint32;
    
             isovalue    = dataClass(isovalue);
