@@ -41,10 +41,8 @@ classdef (Sealed) IsosurfaceGenerator < handle
         warningLimit = 10   % min percentage of voxels with value above threshold to issue a warning
 
         padSize = 1 % number of pixels to pad on each side
-
-        newVersion = 1;
         
-
+        
         XYstep 
         Zstep 
     end
@@ -162,15 +160,16 @@ classdef (Sealed) IsosurfaceGenerator < handle
                 tableExistChecker   % handle of function checking existence of table for a given time point, should take time point as argument and return boolean
                 tableSetter         % handle of function setting the table for a given time point, should take table and time point as arguments and return nothing
             end
-            nSteps = 6;
+            
+            nSteps = 7; % steps for waiting bar
             wb.Value = 1/nSteps;
 
             obj.loadMetadata(XYstep, Zstep);
 
             wb.Title = 'Calculating rescaling factors...';
-            [oldXsize, oldYsize, oldZsize] = obj.getOldImageSize(zstack);
-            [newXsize, newYsize, newZsize] = obj.calculateTargetImageSize(oldXsize, oldYsize, oldZsize);
-            [newXstep, newYstep, newZstep] = obj.calculateNewStepSize(oldXsize, oldYsize, oldZsize, newXsize, newYsize, newZsize);
+            % [oldXsize, oldYsize, oldZsize] = obj.getOldImageSize(zstack);
+            % [newXsize, newYsize, newZsize] = obj.calculateTargetImageSize(oldXsize, oldYsize, oldZsize);
+            % [newXstep, newYstep, newZstep] = obj.calculateNewStepSize(oldXsize, oldYsize, oldZsize, newXsize, newYsize, newZsize);
 
             validTimePoints = [];
             timePointsWithInconsistentWinding = [];
@@ -183,75 +182,56 @@ classdef (Sealed) IsosurfaceGenerator < handle
                 % TO OPTIMIZE - using tp directly assumes that timePoints are ordered (does not have to be true for the model for example)
                 wb.Title = ['Generating objects for time point ' num2str(tp)];
                 im = zstack(:, :, :, tp, obj.channel);
-
-                % Preprocess image: resize, pad - 260424: gaussian filtering removed, we can do it 
+              
+                %% Image preprocessing
                 wb.Message = 'Preprocessing image...';
                 wb.Value = 2/nSteps;
-                preprocessedIm = obj.preprocessImage(im, newXsize, newYsize, newZsize);
+                % preprocessedIm = obj.preprocessImage(im, newXsize, newYsize, newZsize);
+                [preprocessedIm,X,Y,Z] = obj.rescaleImage(im,'cubic');
+                % [preprocessedIm,X,Y,Z] = obj.rescaleImage(im,'lanczos3');
 
+                %% Isosurface generation
                 wb.Message = 'Generating isosurface...';
                 wb.Value = 3/nSteps;
-                [verts, faces] = obj.generateMesh(tp, preprocessedIm);
+                [verts, faces] = obj.generateMesh(tp, preprocessedIm,X,Y,Z);
 
                 if isempty(verts) || isempty(faces)
                     % no reconstruction was done - do not do anything and just go to the next timepoint
                     disp(['no object reconstructed for timepoint ' num2str(tp)])
                     continue
                 end
-
-                wb.Message = 'Separating disconnected objects...';
-                wb.Value = 4/nSteps;
-              
-                
+                                          
           
-                r = obj.simplificationTargetReduction
-
-                if obj.newVersion
-
-                    if obj.simplificationOn
-                      
-                        % tic
-                        [faces, verts] = reducepatch(faces, verts, obj.simplificationTargetReduction,'fast');
-                        % toc
-
-                    end
-
-                    verts = obj.rescaleMeshVertices(verts, newXstep, newYstep, newZstep);
-                    fullMesh = surfaceMesh(verts, faces);
-          
-                    
-                else
-
-                    verts = obj.rescaleMeshVertices(verts, newXstep, newYstep, newZstep);
-                    fullMesh = surfaceMesh(verts, faces);
-                        
-                    % simplification and smoothing added after rescaling, because the error should be in physical units
-                    if obj.simplificationOn
-                        % 260424: simplification moved before clustering, we assume it is not a problem
-                        targetNumFaces = round(size(fullMesh.Faces, 1) * obj.simplificationTargetReduction);
-                        % simplify alters the mehs in-place
-                        % tic
-                        simplify(fullMesh, 'SimplificationMethod', obj.simplificationMethod, 'TargetNumFaces', targetNumFaces, 'MaxError', obj.simplificationMaxError, 'BoundaryWeight', obj.simplificationBoundaryWeight);
-                        % toc
-                    end
-
+                %% Isosurface simplification
+                if obj.simplificationOn             
+                    wb.Message = 'Mesh simplification...';
+                    wb.Value = 4/nSteps;                    
+                    [faces, verts] = reducepatch(faces, verts, obj.simplificationTargetReduction,'fast'); % Used reducepatch insted of simplify - faster and works direclty with faces and verts
                 end
 
-                            
+                %% create surface mesh object
+                fullMesh = surfaceMesh(verts, faces);                                                                      
             
+                %% Smoothing
                 if obj.smoothingOn
+                    wb.Message = 'Smoothing mesh objects...';
+                    wb.Value = 5/nSteps;
                     fullMesh = smoothSurfaceMesh(fullMesh, obj.smoothingIterations, 'Method', obj.smoothingMethod, 'ScaleFactor', [obj.smoothingScaleFactorPositive, obj.smoothingScaleFactorNegative]);
                 end
-                                          
+                     
+                %% Mesh clustering
+                wb.Message = 'Separating disconnected objects...';
+                wb.Value = 6/nSteps;                                                             
+                [faceClusterIdx, nObj] = obj.clusterMeshFaces(fullMesh);    % 260423: Having 'isolateMesh' in process object does not make sense, I already expect this to be done in clusterMeshFaces
+               
+               
+                %% Processing and storing objects
+
                 verts = fullMesh.Vertices;
                 faces = fullMesh.Faces;
-                               
-        
-                [faceClusterIdx, nObj] = obj.clusterMeshFaces(verts, faces);    % 260423: Having 'isolateMesh' in process object does not make sense, I already expect this to be done in clusterMeshFaces
-               
-               
+
                 wb.Message = 'Processing and storing objects...';
-                wb.Value = 5/nSteps;
+                wb.Value = 7/nSteps;
                 T = getBaseStruct('table', 'model', nObj);
                 validObjectIdx = 0;
                 invalidRowsMask = false(nObj, 1);
@@ -284,6 +264,71 @@ classdef (Sealed) IsosurfaceGenerator < handle
             end
         end
 
+        function [resizedIm,X,Y,Z] = rescaleImage(obj,im,method)
+            % Function calculate required size of the image based on the
+            % input scale factor, perform the resizing and pad the imae
+            % with zeros
+            % Functin return the resized image and meshgrid of real world
+            % coordinates, to omit the need od shiftinag and rscaing the
+            % final mesh
+    
+            zStep_ = obj.Zstep;
+            XYstep_ = obj.XYstep;
+            scale =obj.scaleFactor;
+            % Zscale = []; % not used
+            
+            % Fixed values for padding - no need to change
+            n = 1;
+            padVal = 0;
+
+            origSize    = size(im);
+            origSpacing = [XYstep_, XYstep_, zStep_];
+
+            % Resample to isotropic and downscale in step
+            realWorldExtent = origSize .* origSpacing; % lengths of axis
+            targetVoxelSize = XYstep_ / scale; % We only assume isotropic scaling
+            newSize = max(1, round(realWorldExtent / targetVoxelSize));
+            
+            % Resize image        
+            resizedIm = imresize3(im, newSize,  method);
+       
+
+            % Crete matlab spatial reference for the  orig and resized image
+            % R_orig = imref3d(origSize, dxy, dxy, dz)
+            % Assumme origin always at 0,0,0            
+            % R_orig = imref3d(origSize, [0 realWorldExtent(2)], [0 realWorldExtent(1)], [0 realWorldExtent(3)])
+            % R_new  = imref3d(size(resizedIm), R_orig.XWorldLimits, R_orig.YWorldLimits, R_orig.ZWorldLimits)
+            R_new  = imref3d(size(resizedIm), [0 realWorldExtent(2)], [0 realWorldExtent(1)], [0 realWorldExtent(3)]);
+            
+            % Pad image by n voxels on all sides
+            resizedIm = padarray(resizedIm, [n, n, n], padVal, 'both');
+
+            % Updtae world limits by n voxels on both ends of every axis to preserves exact voxel spacing and keep original world coordinates
+            R_pad = imref3d(size(resizedIm), ...
+                R_new.XWorldLimits + [-n, n] * R_new.PixelExtentInWorldX, ...
+                R_new.YWorldLimits + [-n, n] * R_new.PixelExtentInWorldY, ...
+                R_new.ZWorldLimits + [-n, n] * R_new.PixelExtentInWorldZ);
+
+          
+            % Creat real-world meshgrid for the padded volume alighned to
+            % pixel edges (matlab is algne to pixel center on default)
+            xVec = R_pad.XWorldLimits(1) + ((1:R_pad.ImageSize(2)) - 0.5) * R_pad.PixelExtentInWorldX;
+            yVec = R_pad.YWorldLimits(1) + ((1:R_pad.ImageSize(1)) - 0.5) * R_pad.PixelExtentInWorldY;
+            zVec = R_pad.ZWorldLimits(1) + ((1:R_pad.ImageSize(3)) - 0.5) * R_pad.PixelExtentInWorldZ;
+            
+            % xVec = single(xVec);
+            % yVec = single(yVec);
+            % zVec = single(zVec);
+         
+            % [X, Y, Z] = meshgrid(xVec, yVec, zVec);
+
+            % Isosurface accept event 1D vector, no need for large mesh% grid...
+            X = single(xVec);
+            Y = single(yVec);
+            Z = single(zVec);
+     
+  
+        end
 
 
         function Mesh = generatePreview(obj, zstack, XYstep, Zstep, timePoint, wb)
@@ -303,22 +348,25 @@ classdef (Sealed) IsosurfaceGenerator < handle
             obj.loadMetadata(XYstep, Zstep);
 
             wb.Message = 'Calculating rescaling factors...';
-            [oldXsize, oldYsize, oldZsize] = obj.getOldImageSize(zstack);
-            [newXsize, newYsize, newZsize] = obj.calculateTargetImageSize(oldXsize, oldYsize, oldZsize);
-            [newXstep, newYstep, newZstep] = obj.calculateNewStepSize(oldXsize, oldYsize, oldZsize, newXsize, newYsize, newZsize);
+            % [oldXsize, oldYsize, oldZsize] = obj.getOldImageSize(zstack);
+            % [newXsize, newYsize, newZsize] = obj.calculateTargetImageSize(oldXsize, oldYsize, oldZsize);
+            % [newXstep, newYstep, newZstep] = obj.calculateNewStepSize(oldXsize, oldYsize, oldZsize, newXsize, newYsize, newZsize);
 
             % TO OPTIMIZE - we might want to provide zstack in different dimension order
             wb.Title = 'Preview: THE OBJECTS WILL NOT BE STORED!';
-            im = zstack(:, :, :, timePoint, obj.channel);
+            % im = zstack(:, :, :, timePoint, obj.channel);
 
             % Preprocess image: resize, filter, pad
             wb.Message = 'Preprocessing image...';
             wb.Value = 2/nSteps;
-            preprocessedIm = obj.preprocessImage(im, newXsize, newYsize, newZsize);
+            % preprocessedIm = obj.preprocessImage(im, newXsize, newYsize, newZsize);
+
+            [preprocessedIm,X,Y,Z] = obj.rescaleImage(zstack(:, :, :, timePoint, obj.channel),'linear');
 
             wb.Message = 'Generating preview objects...';
             wb.Value = 3/nSteps;
-            [verts, faces] = obj.generateMesh(timePoint, preprocessedIm);
+            % [verts, faces] = obj.generateMesh(timePoint, preprocessedIm);
+            [verts, faces] = obj.generateMesh(timePoint, preprocessedIm,X,Y,Z);
 
             if isempty(verts) || isempty(faces)
                 % no reconstruction was done - do not do anything and just go to the next timepoint
@@ -328,9 +376,10 @@ classdef (Sealed) IsosurfaceGenerator < handle
             end
 
             wb.Value = 4/nSteps;
-            verts = obj.rescaleMeshVertices(verts, newXstep, newYstep, newZstep);
+            % verts = obj.rescaleMeshVertices(verts, newXstep, newYstep, newZstep);
 
             Mesh = surfaceMesh(verts, faces);
+            
 
             % disp(newline)
             % disp('-------------------------------------------------------------')
@@ -344,6 +393,7 @@ classdef (Sealed) IsosurfaceGenerator < handle
         function [oldXsize, oldYsize, oldZsize] = getOldImageSize(~, im)
             % Report the spatial dimensions of the original volume.
             
+            % WTF? Creating an extra function to call the same command three times????
             oldXsize = size(im, 1);
             oldYsize = size(im, 2);
             oldZsize = size(im, 3);
@@ -381,7 +431,7 @@ classdef (Sealed) IsosurfaceGenerator < handle
         function preprocessedImage = preprocessImage(obj, im, newXsize, newYsize, newZsize)
             % Resize, optionally filter, and pad the input image before meshing.
             
-            resizedIm = obj.resizeImage(im, newXsize, newYsize, newZsize);
+            resizedIm = obj.resizeImage(im, newXsize, newYsize, newZsize);          
             preprocessedImage = obj.padImageBorders(resizedIm);
         end
 
@@ -413,31 +463,26 @@ classdef (Sealed) IsosurfaceGenerator < handle
 
 
 
-        function [verts, faces] = generateMesh(obj, tp, im)
+        function [verts, faces] = generateMesh(obj, tp, im, X,Y,Z)
             % Extract vertices and faces for the current time point.
                         
             isoThres = obj.thresholds(tp);
             % MarchingCubeFcn = @extractIsosurface;  % fast but produces edges longer than sqrt(3)
-            
-            if obj.newVersion
-                MarchingCubeFcn = @isosurfaceBlocked; % faster and memory efficient without issues oe extractIsosurface fcn
-            else
-                MarchingCubeFcn = @isosurface; % defaul matlab function, reliable but slow
-            end
-                        
+            % MarchingCubeFcn = @isosurface; % defaul matlab function, reliable but slow                      
+            % MarchingCubeFcn = @isosurfaceBlocked; % faster and memory efficient without issues oe extractIsosurface fcn
+            MarchingCubeFcn = @isosurfaceBlockedScaled; % blocked version working direclty in real world coordiantes - no need to rescale mesh
+                                               
             % TO OPTIMIZE - redo the class to allow parallel run         
 
             % before = memory;                    
-            % tic
-            [faces, verts] = MarchingCubeFcn(im, isoThres);
-
-            % whos faces verts
-
+            % tic 
+            [faces, verts] =  MarchingCubeFcn(X,Y,Z,im,isoThres);
+         
             % after = memory;
             % disp(['Mesh generation took: ' num2str(toc) ' s using ' func2str(MarchingCubeFcn)])
 
             % deltaMB = (after.MemUsedMATLAB - before.MemUsedMATLAB) / 1e6;
-            % fprintf('Net process memory change: %.2f MB\n', deltaMB);
+            % fprintf('Isosurface generation memory used: %.2f MB\n', deltaMB);
 
         end
 
@@ -455,10 +500,10 @@ classdef (Sealed) IsosurfaceGenerator < handle
 
 
 
-        function [clusterIdx, nObj] = clusterMeshFaces(~, vertices, faces)
+        function [clusterIdx, nObj] = clusterMeshFaces(~, fullMesh)
             % Group connected faces into individual objects and report their count.
             
-            fullMesh = surfaceMesh(vertices, faces);
+            % fullMesh = surfaceMesh(vertices, faces); % No need to rebuild the mesh again here...
             % TO OPTIMIZE - this could probably be replaced with something faster
             [clusterIdx, clusterNumFaces, ~] = clusterConnectedFaces(fullMesh);                   
             nObj = numel(clusterNumFaces);
